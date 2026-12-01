@@ -1,0 +1,102 @@
+# Reference /etc/samba/smb.conf for a CephFS gateway that is an AD member.
+# gateway-setup.sh writes the [global] part; apply-spaces.sh writes the shares
+# to /etc/samba/shares.conf. Replace CORP / CORP.EXAMPLE.COM with your domain.
+
+[global]
+    workgroup = CORP
+    realm = CORP.EXAMPLE.COM
+    security = ads
+    kerberos method = secrets and keytab
+    server min protocol = SMB2_10
+
+    # ID mapping: rid backend gives every AD user/group a fixed UID/GID
+    # (range start + RID), the same on every gateway. Never change the ranges
+    # after files exist, or file ownership on CephFS will point to the wrong users.
+    idmap config * : backend = tdb
+    idmap config * : range = 3000-7999
+    idmap config CORP : backend = rid
+    idmap config CORP : range = 10000-999999
+    winbind refresh tickets = yes
+    winbind use default domain = no
+    template shell = /bin/false
+    template homedir = /mnt/cephfs/home/%U
+
+    # Windows ACLs (Explorer > Properties > Security) stored as xattrs on CephFS
+    vfs objects = acl_xattr
+    map acl inherit = yes
+    store dos attributes = yes
+    inherit acls = yes
+
+    # users only see the shares they may open
+    access based share enum = yes
+
+    # CephFS-safe locking settings
+    kernel share modes = no
+    kernel oplocks = no
+    posix locking = no
+
+    load printers = no
+    printing = bsd
+    printcap name = /dev/null
+    disable spoolss = yes
+    log file = /var/log/samba/log.%m
+    max log size = 10000
+
+    # ---- Alternative: no kernel mount, Samba talks to Ceph via libcephfs ----
+    # Needs package samba-vfs-modules (Debian/Ubuntu) or samba-vfs-cephfs (RHEL).
+    # Then in each share use  path = /dept/sales  (path inside CephFS) and:
+    #   vfs objects = acl_xattr ceph        (Samba 4.21+: ceph_new)
+    #   ceph:config_file = /etc/ceph/ceph.conf
+    #   ceph:user_id = smb
+    #   ceph:filesystem = cephfs
+    #   kernel share modes = no
+    # The kernel mount is simpler to debug and is what these scripts use.
+
+# ---------------- shares (normally in /etc/samba/shares.conf) ----------------
+
+[home]
+    comment = Personal folder
+    path = /mnt/cephfs/home/%U
+    root preexec = /usr/local/sbin/mkhome.sh "%U" "%D"
+    root preexec close = yes
+    valid users = @"CORP\Domain Users"
+    read only = no
+    create mask = 0600
+    directory mask = 0700
+
+[sales]
+    comment = sales (CORP\Sales)
+    path = /mnt/cephfs/dept/sales
+    read only = no
+    valid users = @"CORP\Sales" @"CORP\Domain Admins"
+    hide unreadable = yes
+    create mask = 0660
+    directory mask = 2770
+
+[hr]
+    comment = hr (CORP\HR)
+    path = /mnt/cephfs/dept/hr
+    read only = no
+    valid users = @"CORP\HR" @"CORP\Domain Admins"
+    hide unreadable = yes
+    create mask = 0660
+    directory mask = 2770
+
+[finance]
+    comment = finance (CORP\Finance)
+    path = /mnt/cephfs/dept/finance
+    read only = no
+    valid users = @"CORP\Finance" @"CORP\Domain Admins"
+    hide unreadable = yes
+    create mask = 0660
+    directory mask = 2770
+
+[projects]
+    comment = projects (CORP\Domain Users)
+    path = /mnt/cephfs/dept/projects
+    read only = no
+    valid users = @"CORP\Domain Users" @"CORP\Domain Admins"
+    hide unreadable = yes
+    create mask = 0660
+    directory mask = 2770
+

@@ -1,0 +1,19 @@
+# /etc/fstab examples for mounting CephFS on the Samba gateway. Use ONE line.
+# Files needed first: /etc/ceph/ceph.conf and /etc/ceph/ceph.client.smb.keyring (from ceph-auth.sh)
+# Find your FS name: ceph fs ls        Monitor addresses: ceph mon dump
+#
+# A) New syntax - kernel >= 5.17 (Ubuntu 22.04 HWE/24.04, Debian 12, RHEL/Rocky 9.x)
+#    <cephx user>@<fsid>.<fs name>=<path>; the fsid may be left empty when ceph.conf exists
+smb@.cephfs=/   /mnt/cephfs   ceph   noatime,acl,_netdev   0 0
+#
+# B) Old syntax - older kernels (RHEL 8, Ubuntu 20.04). Create the secret file first:
+#    ceph-authtool -p /etc/ceph/ceph.client.smb.keyring > /etc/ceph/smb.secret && chmod 600 /etc/ceph/smb.secret
+#10.0.0.11:6789,10.0.0.12:6789,10.0.0.13:6789:/   /mnt/cephfs   ceph   name=smb,secretfile=/etc/ceph/smb.secret,fs=cephfs,noatime,acl,_netdev   0 0
+#    (kernel < 4.17: use mds_namespace=cephfs instead of fs=cephfs)
+#
+# C) FUSE client instead of the kernel client (package ceph-fuse; slower, but independent of the kernel version)
+#none   /mnt/cephfs   fuse.ceph   ceph.id=smb,ceph.client_fs=cephfs,_netdev,defaults   0 0
+#
+# Options: noatime = fewer metadata writes; acl = POSIX ACLs (used by Samba);
+#          _netdev = wait for the network at boot.
+# Test without rebooting:  systemctl daemon-reload && mount -a && findmnt /mnt/cephfs

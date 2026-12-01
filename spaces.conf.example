@@ -1,0 +1,12 @@
+# Separate CephFS spaces, one SMB share per AD group.
+# Format:   share-name | AD group (DOMAIN\Group) | quota
+#   share-name : lowercase letters, digits, - or _  (folder /mnt/cephfs/dept/<name>, share \\gateway\<name>)
+#   AD group   : only members (plus Domain Admins) can open the share
+#   quota      : CephFS quota, e.g. 500G, 2T, 800M; empty or 0 = no limit (shown in Windows as the drive size)
+#
+# Edit, then run:  ./apply-spaces.sh spaces.conf     (safe to re-run after changes)
+
+sales     | CORP\Sales            | 500G
+hr        | CORP\HR               | 200G
+finance   | CORP\Finance          | 1T
+projects  | CORP\Domain Users     |
