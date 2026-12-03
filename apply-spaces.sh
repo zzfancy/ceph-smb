@@ -9,7 +9,7 @@ set -euo pipefail
 # ======================= EDIT THESE (match gateway-setup.sh) =======================
 WORKGROUP="${WORKGROUP:-CORP}"
 MOUNTPOINT="${MOUNTPOINT:-/mnt/cephfs}"
-ADMIN_GROUP="${ADMIN_GROUP:-${WORKGROUP}\\Domain Admins}"
+ADMIN_GROUP="${ADMIN_GROUP:-${WORKGROUP}\\Domain Admins}"   # keep equal to SHARE_ADMIN_GROUP in gateway-setup.sh
 HOME_USERS_GROUP="${HOME_USERS_GROUP:-${WORKGROUP}\\Domain Users}"  # who gets \\gateway\home
 HOME_QUOTA="${HOME_QUOTA:-20G}"                                    # per-user home quota; "" = none
 SHARES_CONF="${SHARES_CONF:-/etc/samba/shares.conf}"

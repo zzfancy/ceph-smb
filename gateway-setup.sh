@@ -8,7 +8,7 @@
 #   ./gateway-setup.sh --no-join     # everything except the domain join
 #
 # SECURITY: this script never stores or accepts the AD password. It is typed only
-# at the interactive prompts of 'net ads join' / 'kinit' / 'net rpc rights grant'.
+# at the interactive prompt of 'net ads join' / 'kinit'.
 # After the join, only the gateway's own machine secret is kept, in
 # /var/lib/samba/private/secrets.tdb (root-only, rotated automatically by winbind).
 set -euo pipefail
@@ -17,7 +17,8 @@ set -euo pipefail
 REALM="CORP.EXAMPLE.COM"          # AD DNS domain, upper case
 WORKGROUP="CORP"                  # NetBIOS domain name
 DC_IP="10.0.0.5"                  # a domain controller (also DNS server for the gateway)
-JOIN_USER="Administrator"         # or a delegated account allowed to join computers
+JOIN_USER="Administrator"         # does NOT need Domain Admin: a delegated join account works (see README)
+SHARE_ADMIN_GROUP="${WORKGROUP}\\Domain Admins"  # AD group allowed to edit share permissions from Windows
 COMPUTER_OU="Servers/Linux"       # OU for the computer object; "" = default Computers container
 FS_NAME="cephfs"                  # ceph fs ls
 CEPH_CLIENT="smb"                 # from ceph-auth.sh
@@ -217,13 +218,12 @@ if [ "$MODE" != "none" ]; then
   wbinfo -t || warn "wbinfo -t failed (trust secret)"
   echo "Sample domain groups:"; wbinfo -g | head -5 || warn "wbinfo -g failed"
 
-  log "Granting SeDiskOperatorPrivilege to '${WORKGROUP}\\Domain Admins' (lets admins edit share ACLs from Windows)"
-  if [ "$MODE" = "kerberos" ]; then
-    kinit "${JOIN_USER}@${REALM}"
-    net rpc rights grant "${WORKGROUP}\\Domain Admins" SeDiskOperatorPrivilege --use-kerberos=required || warn "grant failed, run it manually later"
-    kdestroy
-  else
-    net rpc rights grant "${WORKGROUP}\\Domain Admins" SeDiskOperatorPrivilege -U "${WORKGROUP}\\${JOIN_USER}" || warn "grant failed, run it manually later"
+  # Local grant as root: no AD account or password needed (the join account
+  # does not have to be a Domain Admin).
+  log "Granting SeDiskOperatorPrivilege to '${SHARE_ADMIN_GROUP}' (lets it edit share ACLs from Windows)"
+  if ! net sam rights grant "${SHARE_ADMIN_GROUP}" SeDiskOperatorPrivilege; then
+    warn "local grant failed. Run this later as a member of Domain Admins:"
+    warn "  net rpc rights grant '${SHARE_ADMIN_GROUP}' SeDiskOperatorPrivilege -U '${WORKGROUP}\\<admin>'"
   fi
 fi
 

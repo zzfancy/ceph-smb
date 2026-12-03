@@ -31,7 +31,7 @@ and each AD group or user sees only its own space.
 - A **static IP** and a short hostname (15 characters or fewer), for example `cephsmb01`.
 - A **DNS A record** `cephsmb01.corp.example.com` pointing to that IP (the join usually creates it).
 - The gateway's DNS resolver must be the AD DNS (the DC).
-- An AD account allowed to join computers: Domain Admin, or a delegated "join" account.
+- An AD account allowed to join computers. It does **not** need to be a Domain Admin; see [Which AD account do I need for the join?](#which-ad-account-do-i-need-for-the-join).
 - AD groups for the spaces, for example `Sales`, `HR`, `Finance`.
 
 ## Step by step
@@ -54,7 +54,7 @@ What the script does, in order:
 2. Adds the CephFS line to `/etc/fstab` (new or old syntax, picked from the kernel version; see `fstab.example`), mounts it and checks that xattrs work.
 3. Checks the hostname length and DNS SRV records, and syncs time with the DC (Kerberos fails if clocks differ by more than 5 minutes).
 4. Writes `/etc/krb5.conf`, `/etc/samba/smb.conf` and the winbind entries in `/etc/nsswitch.conf`. Originals are saved as `*.orig`.
-5. Joins the domain, starts `winbind` and `smbd`, runs the `wbinfo` checks, and grants Domain Admins the right to edit share permissions.
+5. Joins the domain, starts `winbind` and `smbd`, runs the `wbinfo` checks, and grants `SHARE_ADMIN_GROUP` (default Domain Admins) the right to edit share permissions. This grant is local on the gateway and needs no AD password.
 6. Opens TCP 445 in firewalld/ufw, and on RHEL sets the SELinux boolean `samba_export_all_rw`.
 
 ### 3. Spaces per group or user
@@ -90,6 +90,37 @@ computer account, and only a joined machine has the key to read it. NTLM logins 
 channel to the DC. Joining also lets winbind turn AD users and groups (SIDs) into the Linux UID/GID numbers that
 CephFS stores. Joining creates one computer object in AD and changes nothing else on the DC.
 
+**Which AD account do I need for the join?**
+
+The join account does **not** need to be a Domain Admin or any other privileged account. It only has to be allowed to
+create one computer object. It is used once, during the join. After that the gateway runs with its own machine
+account, and normal users need no special rights. Pick one of these:
+
+1. **Delegated join account (recommended).** Create a normal user, e.g. `svc-join`, and give it rights on one OU only.
+   Run this once on a DC or admin PC, in PowerShell as a Domain Admin:
+   ```powershell
+   $ou = "OU=Linux,OU=Servers,DC=corp,DC=example,DC=com"
+   # create / delete computer objects in this OU
+   dsacls $ou /I:T /G "CORP\svc-join:CCDC;computer"
+   # on computer objects in this OU: reset password, write host name, SPN, account restrictions
+   dsacls $ou /I:S /G "CORP\svc-join:CA;Reset Password;computer"
+   dsacls $ou /I:S /G "CORP\svc-join:WS;Validated write to DNS host name;computer"
+   dsacls $ou /I:S /G "CORP\svc-join:WS;Validated write to service principal name;computer"
+   dsacls $ou /I:S /G "CORP\svc-join:WP;Account Restrictions;computer"
+   ```
+   Then in `gateway-setup.sh` set `JOIN_USER="svc-join"` and `COMPUTER_OU="Servers/Linux"`.
+2. **Pre-created computer object.** An admin creates the computer `CEPHSMB01` in Active Directory Users and Computers,
+   and under *"The following user or group can join this computer to a domain"* picks the user who will run the
+   setup. That user needs no other rights.
+3. **Any domain user (default quota).** By default every authenticated user may join up to 10 computers
+   (`ms-DS-MachineAccountQuota`), but only into the default `Computers` container. Set `COMPUTER_OU=""` for this.
+   Many companies set the quota to 0, and then this option fails.
+
+The one thing that used to need a Domain Admin, granting the right to edit share permissions from Windows
+(SeDiskOperatorPrivilege), is now done locally by root with `net sam rights grant`, with no AD login.
+Set `SHARE_ADMIN_GROUP` to a non-admin group such as `CORP\File Admins` if file-share admins should not be Domain Admins.
+Set `ADMIN_GROUP` in `apply-spaces.sh` to the same group.
+
 **Is the AD admin password stored anywhere?**
 No. It is typed only at the interactive `net ads join` / `kinit` prompt and is never written to a file, argument,
 environment variable or log. After the join, the gateway keeps only its own machine-account secret in
@@ -119,6 +150,7 @@ user's UID in `ls -ln /mnt/cephfs/dept/sales`.
 
 | Symptom | Likely cause / fix |
 |---|---|
+| `net ads join` fails with *Insufficient access rights*, *Access denied* or *Failed to join domain: failed to precreate account* | The join account lacks rights on `COMPUTER_OU`, or the machine quota is 0. Delegate the OU or pre-create the computer (see "Which AD account do I need for the join?"). A Domain Admin is not required |
 | `net ads join` fails with *KDC not found* or *Cannot contact any KDC* | The gateway's DNS isn't the AD DNS. Check `host -t SRV _ldap._tcp.corp.example.com` |
 | *Clock skew too great* | Time is off. Check `chronyc tracking` and `chronyc sources` (the DC should be a source) |
 | `wbinfo -u` / `-g` empty or error | `systemctl status winbind`, `net ads testjoin`, `/var/log/samba/log.winbindd` |
@@ -126,7 +158,7 @@ user's UID in `ls -ln /mnt/cephfs/dept/sales`.
 | Windows: *Access is denied* | User not in the share's AD group (`valid users`). Group changes need the user to log off and on. Check with `id 'CORP\alice'` |
 | Windows asks for a password on a domain PC | Opened by IP or a name without an SPN, so NTLM was used. Use the FQDN. Check `klist` on the PC for a `cifs/cephsmb01…` ticket |
 | Error 0x80070035 *network path not found* | TCP 445 blocked (firewall), wrong name, or `smbd` not running (`ss -ltnp | grep 445`) |
-| Can't change permissions in Explorer | Grant SeDiskOperatorPrivilege (done by the setup script), and the share must use `vfs objects = acl_xattr` |
+| Can't change permissions in Explorer | You must be in `SHARE_ADMIN_GROUP`. Check with `net sam rights list SeDiskOperatorPrivilege` on the gateway; the setup script grants it with `net sam rights grant`. The share must also use `vfs objects = acl_xattr` |
 | *Disk full* although Ceph has space | The CephFS quota was reached. Raise it in `spaces.conf` and re-run `apply-spaces.sh` |
 | Quota not set: *Permission denied* on `setfattr ceph.quota…` | The cephx key lacks `p`. See the `ceph auth caps` hint printed by `ceph-auth.sh` |
 | Slow listing of huge folders | Normal for SMB over a network FS. Keep folders under about 50k entries and consider `case sensitive = yes` on big shares |
